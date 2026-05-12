@@ -5,60 +5,80 @@ return {
         local plenary_path = require("plenary.path")
         fzf.setup({})
 
-        -- Gets project paths and finds the common base directory.
-        local function get_project_context()
-            local project_paths_var = vim.env.NVIM_PROJECT_PATH
-            local search_paths = project_paths_var and project_paths_var ~= ""
-                and vim.split(project_paths_var, ":")
-                or { vim.fn.getcwd() }
+        local workspace_folders = {}
+        local exclude_dirs = { ".git", "node_modules" }
 
-            if not search_paths or #search_paths == 0 then return nil, nil end
+        local function get_workspace_paths()
+            local cwd = vim.fn.getcwd()
+            local search_paths = { cwd }
+            for _, p in ipairs(workspace_folders) do
+                if p ~= cwd then
+                    table.insert(search_paths, p)
+                end
+            end
+
             if #search_paths == 1 then
-                local path = search_paths[1]
-                if vim.fn.isdirectory(path) == 1 then
-                    return search_paths, path
-                else
-                    return search_paths, path:match("(.*/)") or path
-                end
+                return search_paths, cwd
             end
 
-            local base_parts = vim.split(search_paths[1], "/")
-            local common_len = #base_parts
-
+            local common = search_paths[1]
             for i = 2, #search_paths do
-                if common_len == 0 then break end
-                local current_parts = vim.split(search_paths[i], "/")
-                local len = 0
-                for j = 1, math.min(common_len, #current_parts) do
-                    if base_parts[j] == current_parts[j] then
-                        len = len + 1
-                    else
-                        break
-                    end
+                while search_paths[i]:sub(1, #common) ~= common do
+                    common = common:match("(.*/)")  or "/"
+                    common = common:gsub("/$", "")
                 end
-                common_len = len
             end
 
-            while #base_parts > common_len do
-                table.remove(base_parts)
-            end
-
-            if #base_parts == 1 and base_parts[1] == "" then
-                return search_paths, "/"
-            end
-
-            return search_paths, table.concat(base_parts, "/")
+            return search_paths, common == "" and "/" or common
         end
 
-        vim.keymap.set("n", "<leader>ff", function()
-            local search_paths, base_dir = get_project_context()
-            if not search_paths then
-                vim.notify("No search paths found.", vim.log.levels.WARN)
+        vim.keymap.set("n", "<leader>fw", function()
+            local excludes = table.concat(vim.tbl_map(function(d) return "--exclude " .. d end, exclude_dirs), " ")
+            fzf.fzf_exec("fd --type d --absolute-path --hidden " .. excludes .. " . /", {
+                prompt = "Add folder to workspace> ",
+                actions = {
+                    ["default"] = function(selected)
+                        local path = selected[1]:gsub("/$", "")
+                        for _, existing in ipairs(workspace_folders) do
+                            if existing == path then
+                                vim.notify("Already in workspace: " .. path, vim.log.levels.INFO)
+                                return
+                            end
+                        end
+                        table.insert(workspace_folders, path)
+                        vim.notify("Added folder to workspace: " .. path)
+                    end,
+                },
+            })
+        end, { desc = "Add folder to workspace" })
+
+        vim.keymap.set("n", "<leader>fwx", function()
+            if #workspace_folders == 0 then
+                vim.notify("No additional folders in workspace (using cwd)", vim.log.levels.INFO)
                 return
             end
+            fzf.fzf_exec(workspace_folders, {
+                prompt = "Remove folder from workspace> ",
+                actions = {
+                    ["default"] = function(selected)
+                        for i, p in ipairs(workspace_folders) do
+                            if p == selected[1] then
+                                table.remove(workspace_folders, i)
+                                vim.notify("Removed from workspace: " .. p)
+                                break
+                            end
+                        end
+                    end,
+                },
+            })
+        end, { desc = "Remove folder from workspace" })
+
+        vim.keymap.set("n", "<leader>ff", function()
+            local search_paths, base_dir = get_workspace_paths()
 
             local fd_opts_parts = {}
-            table.insert(fd_opts_parts, "--color=never --hidden --type f --type l --exclude .git")
+            local excludes = table.concat(vim.tbl_map(function(d) return "--exclude " .. d end, exclude_dirs), " ")
+            table.insert(fd_opts_parts, "--color=never --hidden --type f --type l " .. excludes)
             table.insert(fd_opts_parts, "--base-directory " .. base_dir)
             for _, path in ipairs(search_paths) do
                 local relpath = plenary_path:new(path):make_relative(base_dir)
@@ -69,11 +89,7 @@ return {
         end, { desc = "Fzf Files" })
 
         vim.keymap.set("n", "<leader>fs", function()
-            local search_paths, base_dir = get_project_context()
-            if not search_paths then
-                vim.notify("No search paths found.", vim.log.levels.WARN)
-                return
-            end
+            local search_paths, base_dir = get_workspace_paths()
 
             local escaped_paths = {}
             for _, path in ipairs(search_paths) do
