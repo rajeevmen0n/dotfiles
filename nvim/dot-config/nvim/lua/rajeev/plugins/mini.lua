@@ -42,7 +42,7 @@ return {
         require('mini.indentscope').setup()
         require('mini.operators').setup()
         require('mini.pairs').setup()
-        require('mini.starter').setup()
+        -- require('mini.starter').setup()
         require('mini.statusline').setup()
         require('mini.surround').setup()
         require('mini.tabline').setup()
