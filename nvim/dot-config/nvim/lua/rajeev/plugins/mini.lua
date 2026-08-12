@@ -11,12 +11,38 @@ return {
         local files = require('mini.files')
         local ws = require('rajeev.core.workspace')
         files.setup()
+
+        local bookmark_ids = '123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
+        vim.api.nvim_create_autocmd('User', {
+            group = vim.api.nvim_create_augroup('WorkspaceMiniFiles', { clear = true }),
+            pattern = 'MiniFilesExplorerOpen',
+            callback = function()
+                for i, path in ipairs(ws.get_paths()) do
+                    local id = bookmark_ids:sub(i, i)
+                    if id == '' then
+                        break
+                    end
+
+                    local suffix = i == 1 and ' (cwd)' or ''
+                    files.set_bookmark(id, path, {
+                        desc = 'Workspace' .. suffix .. ': ' .. path,
+                    })
+                end
+            end,
+        })
+
         local minifiles_toggle = function()
             if not MiniFiles.close() then
-                MiniFiles.open(ws.get_root())
+                local path = vim.api.nvim_buf_get_name(0)
+                if path == '' or vim.uv.fs_stat(path) == nil then
+                    path = vim.fn.getcwd()
+                end
+                MiniFiles.open(path)
             end
         end
-        vim.keymap.set('n', '<leader>e', minifiles_toggle, { desc = 'Open file explorer' })
+        vim.keymap.set('n', '<leader>e', minifiles_toggle, {
+            desc = 'Open file explorer (workspace roots: \'1, \'2, ...)',
+        })
 
         -- mini.hipatterns
         local hipatterns = require('mini.hipatterns')

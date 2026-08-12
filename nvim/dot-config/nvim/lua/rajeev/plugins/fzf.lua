@@ -4,7 +4,6 @@ return {
         local fzf = require("fzf-lua")
         local ws = require("rajeev.core.workspace")
         local map = vim.keymap.set
-        fzf.setup({})
 
         local function fd_excludes()
             return table.concat(vim.tbl_map(function(d) return "--exclude " .. d end, ws.exclude_dirs), " ")
@@ -14,18 +13,88 @@ return {
             return table.concat(vim.tbl_map(function(d) return "--glob '!" .. d .. "'" end, ws.exclude_dirs), " ")
         end
 
+        local function workspace_formatter_source()
+            local roots = ws.get_roots()
+            table.sort(roots, function(a, b)
+                return #a.path > #b.path
+            end)
+
+            local source = {
+                "return function(path)",
+                "    local roots = {",
+            }
+            for _, root in ipairs(roots) do
+                table.insert(source, string.format(
+                    "        { path = %q, name = %q },",
+                    root.path,
+                    root.name
+                ))
+            end
+            vim.list_extend(source, {
+                "    }",
+                "    for _, root in ipairs(roots) do",
+                "        local prefix = root.path == '/' and '/' or root.path .. '/'",
+                "        if path == root.path then",
+                "            return root.name",
+                "        elseif path:sub(1, #prefix) == prefix then",
+                "            local relative = path:sub(#prefix + 1):gsub('^%./', '')",
+                "            return root.name .. '/' .. relative",
+                "        end",
+                "    end",
+                "    return path",
+                "end",
+            })
+            return table.concat(source, "\n")
+        end
+
+        local function restore_workspace_path(entry)
+            local utils = require("fzf-lua.utils")
+            local parts = utils.strsplit(entry, utils.nbsp)
+            local path = parts[#parts]
+
+            for _, root in ipairs(ws.get_roots()) do
+                local prefix = root.name .. "/"
+                if path == root.name then
+                    parts[#parts] = root.path
+                    break
+                elseif path:sub(1, #prefix) == prefix then
+                    local relative = path:sub(#prefix + 1)
+                    parts[#parts] = root.path == "/" and "/" .. relative or root.path .. "/" .. relative
+                    break
+                end
+            end
+
+            return table.concat(parts, utils.nbsp)
+        end
+
+        fzf.setup({
+            formatters = {
+                path = {
+                    workspace = {
+                        _to = workspace_formatter_source,
+                        from = restore_workspace_path,
+                    },
+                },
+            },
+        })
+
         map("n", "<leader>fw", function()
-            fzf.fzf_exec("fd --type d --absolute-path --hidden . /", {
+            local search_root = "/"
+            local command = "fd --type d --absolute-path --hidden " .. fd_excludes()
+                .. " . " .. vim.fn.shellescape(search_root)
+            fzf.fzf_exec(command, {
                 prompt = "Add folder to workspace> ",
                 actions = {
                     ["default"] = function(selected)
-                        local path = selected[1]:gsub("/$", "")
-                        if vim.tbl_contains(ws.folders, path) then
-                            vim.notify("Already in workspace: " .. path, vim.log.levels.INFO)
+                        local added, result = ws.add(selected[1])
+                        if not added then
+                            local message = result == "duplicate"
+                                and "Already in workspace: " .. selected[1]
+                                or "Not a directory: " .. selected[1]
+                            vim.notify(message, vim.log.levels.INFO)
                             return
                         end
-                        table.insert(ws.folders, path)
-                        vim.notify("Added folder to workspace: " .. path)
+                        vim.notify("Added folder to workspace: " .. result)
                     end,
                 },
             })
@@ -40,12 +109,9 @@ return {
                 prompt = "Remove folder from workspace> ",
                 actions = {
                     ["default"] = function(selected)
-                        for i, p in ipairs(ws.folders) do
-                            if p == selected[1] then
-                                table.remove(ws.folders, i)
-                                vim.notify("Removed from workspace: " .. p)
-                                break
-                            end
+                        local removed, path = ws.remove(selected[1])
+                        if removed then
+                            vim.notify("Removed from workspace: " .. path)
                         end
                     end,
                 },
@@ -53,9 +119,12 @@ return {
         end, { desc = "Remove folder from workspace" })
 
         map("n", "<leader>ff", function()
-            local has_extra = #ws.folders > 0
+            local paths = ws.get_paths()
+            local has_extra = #paths > 1
             fzf.files({
-                cwd = ws.get_root(),
+                search_paths = paths,
+                formatter = "path.workspace",
+                absolute_path = true,
                 cwd_prompt = not has_extra,
                 cwd_header = not has_extra,
                 prompt = has_extra and "Files> " or nil,
@@ -64,9 +133,12 @@ return {
         end, { desc = "Fzf Files" })
 
         map("n", "<leader>fs", function()
-            local has_extra = #ws.folders > 0
+            local paths = ws.get_paths()
+            local has_extra = #paths > 1
             fzf.live_grep({
-                cwd = ws.get_root(),
+                search_paths = paths,
+                formatter = "path.workspace",
+                absolute_path = true,
                 cwd_header = not has_extra,
                 resume = true,
                 rg_opts = "--column --line-number --no-heading --color=always --smart-case --hidden --follow " .. rg_excludes(),
