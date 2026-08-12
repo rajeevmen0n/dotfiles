@@ -11,19 +11,21 @@ M.options = {
 }
 
 local bookmark_ids = "123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+local list_contains = vim.list_contains or vim.tbl_contains
 
 -- Helpers
 
 local function require_integration(module_name, integration_name)
     local ok, module = pcall(require, module_name)
     if not ok then
-        error(
+        vim.notify(
             ("workspace: %s integration is enabled, but %s could not be loaded"):format(
                 integration_name,
                 module_name
             ),
-            0
+            vim.log.levels.ERROR
         )
+        return nil
     end
 
     return module
@@ -89,7 +91,7 @@ function M.add(path)
         return false, "not_directory"
     end
 
-    if vim.tbl_contains(M.get_paths(), path) then
+    if list_contains(M.get_paths(), path) then
         return false, "duplicate"
     end
 
@@ -223,6 +225,10 @@ end
 
 local function restore_workspace_path(entry)
     local utils = require_integration("fzf-lua.utils", "fzf-lua")
+    if not utils then
+        return entry
+    end
+
     local parts = utils.strsplit(entry, utils.nbsp)
     local path = parts[#parts]
 
@@ -243,6 +249,9 @@ end
 
 function M.add_folder()
     local fzf = require_integration("fzf-lua", "fzf-lua")
+    if not fzf then
+        return
+    end
 
     local command = "fd --type d --absolute-path --hidden " .. fd_excludes()
         .. " . " .. vim.fn.shellescape("/")
@@ -259,6 +268,9 @@ end
 
 function M.remove_folder()
     local fzf = require_integration("fzf-lua", "fzf-lua")
+    if not fzf then
+        return
+    end
 
     fzf.fzf_exec(M.get_paths(), {
         prompt = "Remove folder from workspace> ",
@@ -272,6 +284,9 @@ end
 
 function M.find_files()
     local fzf = require_integration("fzf-lua", "fzf-lua")
+    if not fzf then
+        return
+    end
 
     local paths = M.get_paths()
     local has_extra = #paths > 1
@@ -288,6 +303,9 @@ end
 
 function M.live_grep()
     local fzf = require_integration("fzf-lua", "fzf-lua")
+    if not fzf then
+        return
+    end
 
     local paths = M.get_paths()
     local has_extra = #paths > 1
@@ -304,6 +322,9 @@ end
 
 local function setup_fzf()
     local fzf = require_integration("fzf-lua", "fzf-lua")
+    if not fzf then
+        return
+    end
 
     fzf.setup({
         formatters = {
@@ -327,6 +348,10 @@ end
 
 function M.toggle_explorer()
     local files = require_integration("mini.files", "mini.files")
+    if not files then
+        return
+    end
+
     if not files.close() then
         local path = vim.api.nvim_buf_get_name(0)
         if path == "" or vim.uv.fs_stat(path) == nil then
@@ -338,6 +363,9 @@ end
 
 local function setup_mini_files()
     local files = require_integration("mini.files", "mini.files")
+    if not files then
+        return
+    end
 
     vim.api.nvim_create_autocmd("User", {
         group = vim.api.nvim_create_augroup("WorkspaceMiniFiles", { clear = true }),
@@ -366,17 +394,45 @@ end
 
 local function setup_auto_session()
     local config = require_integration("auto-session.config", "auto-session")
-
-    config.save_extra_data = function()
-        return vim.json.encode({
-            workspace_folders = M.folders,
-        })
+    if not config then
+        return
     end
-    config.restore_extra_data = function(_, extra_data)
-        local decoded, data = pcall(vim.json.decode, extra_data)
-        if decoded and type(data) == "table" and type(data.workspace_folders) == "table" then
-            M.folders = data.workspace_folders
+
+    local previous_save = config.save_extra_data
+    local previous_restore = config.restore_extra_data
+
+    config.save_extra_data = function(session_name)
+        local payload = {
+            workspace_version = 1,
+            workspace_folders = M.folders,
+        }
+        if previous_save then
+            payload.previous_extra_data = previous_save(session_name)
         end
+        return vim.json.encode(payload)
+    end
+
+    config.restore_extra_data = function(session_name, extra_data)
+        local decoded, data = pcall(vim.json.decode, extra_data)
+        local is_workspace_data = decoded
+            and type(data) == "table"
+            and type(data.workspace_folders) == "table"
+
+        if not is_workspace_data then
+            if previous_restore then
+                previous_restore(session_name, extra_data)
+            end
+            return
+        end
+
+        if data.workspace_version == 1
+            and previous_restore
+            and data.previous_extra_data ~= nil
+        then
+            previous_restore(session_name, data.previous_extra_data)
+        end
+
+        M.folders = data.workspace_folders
     end
 end
 
