@@ -9,9 +9,12 @@ return {
 
         -- mini.files
         local files = require('mini.files')
+        local ws = require('rajeev.core.workspace')
         files.setup()
-        local minifiles_toggle = function(...)
-            if not MiniFiles.close() then MiniFiles.open(...) end
+        local minifiles_toggle = function()
+            if not MiniFiles.close() then
+                MiniFiles.open(ws.get_root())
+            end
         end
         vim.keymap.set('n', '<leader>e', minifiles_toggle, { desc = 'Open file explorer' })
 
@@ -23,7 +26,7 @@ return {
                 fixme = { pattern = '%f[%w]()FIXME()%f[%W]', group = 'MiniHipatternsFixme' },
                 hack  = { pattern = '%f[%w]()HACK()%f[%W]',  group = 'MiniHipatternsHack'  },
                 todo  = { pattern = '%f[%w]()TODO()%f[%W]',  group = 'MiniHipatternsTodo'  },
-                note  = { pattern = '%f[%w]()OTE()%f[%W]',  group = 'MiniHipatternsNote'  },
+                note  = { pattern = '%f[%w]()NOTE()%f[%W]',  group = 'MiniHipatternsNote'  },
 
                 -- Highlight hex color strings (`#rrggbb`) using that color
                 hex_color = hipatterns.gen_highlighter.hex_color(),
